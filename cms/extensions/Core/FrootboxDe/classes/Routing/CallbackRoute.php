@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Frootbox\Ext\Core\FrootboxDe\Routing;
 
+use Frootbox\Ext\Core\FrootboxDe\Hub\BearerToken;
 use Frootbox\Ext\Core\FrootboxDe\Hub\Hub;
 use Frootbox\Ext\Core\FrootboxDe\Hub\HubException;
 use Frootbox\Ext\Core\FrootboxDe\Hub\StandardWebhooks;
@@ -54,8 +55,16 @@ class CallbackRoute extends \Frootbox\Routing\AbstractRoute
 
     private function status(Hub $hub, StatusDocument $document): never
     {
-        $header = (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
-        $token = preg_match('~^Bearer\s+(\S+)$~i', $header, $match) === 1 ? $match[1] : '';
+        $header = BearerToken::header($_SERVER);
+
+        if ($header === null) {
+            // Tells a missing header apart from a wrong token: the web server
+            // dropped it on the way to PHP and needs the rule from the README.
+            header('WWW-Authenticate: Bearer');
+            $this->problem(401, 'no-authorization-header', 'No Authorization header reached PHP. Pass it on in .htaccess (see README of Core/FrootboxDe).');
+        }
+
+        $token = BearerToken::token($header);
 
         if ($token === '' || !$hub->allowsStatus($token)) {
             header('WWW-Authenticate: Bearer');

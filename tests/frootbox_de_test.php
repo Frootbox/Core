@@ -7,7 +7,9 @@ require $base . 'Hub/HubException.php';
 require $base . 'Hub/StandardWebhooks.php';
 require $base . 'Hub/HubAddress.php';
 require $base . 'Hub/State.php';
+require $base . 'Hub/BearerToken.php';
 
+use Frootbox\Ext\Core\FrootboxDe\Hub\BearerToken;
 use Frootbox\Ext\Core\FrootboxDe\Hub\HubAddress;
 use Frootbox\Ext\Core\FrootboxDe\Hub\HubException;
 use Frootbox\Ext\Core\FrootboxDe\Hub\StandardWebhooks;
@@ -51,6 +53,16 @@ foreach ([
 ] as $url => $local) {
     check(HubAddress::isLocal($url) === $local, 'Unexpected for ' . $url);
 }
+
+// The bearer token: from $_SERVER, else from the headers of the request (PHP as CGI)
+check(BearerToken::header(['HTTP_AUTHORIZATION' => 'Bearer abc'], []) === 'Bearer abc', 'The header in $_SERVER counts.');
+check(BearerToken::header(['REDIRECT_HTTP_AUTHORIZATION' => 'Bearer abc'], []) === 'Bearer abc', 'The header after a rewrite counts.');
+check(BearerToken::header(['HTTP_AUTHORIZATION' => ''], ['authorization' => 'Bearer xyz']) === 'Bearer xyz', 'The headers of the request are the fallback, in any case.');
+check(BearerToken::header([], ['Accept' => 'application/json']) === null, 'Without a header there is none.');
+check(BearerToken::token('Bearer abc') === 'abc', 'The token follows Bearer.');
+check(BearerToken::token('bearer   abc') === 'abc', 'Bearer in any case and spacing.');
+check(BearerToken::token('Basic abc') === '', 'Basic is no bearer token.');
+check(BearerToken::token(null) === '', 'No header is no token.');
 
 // The state file: not readable in the browser, changed under a lock, forgotten on demand
 $file = sys_get_temp_dir() . '/frootbox-de-test-' . bin2hex(random_bytes(4)) . '.php';

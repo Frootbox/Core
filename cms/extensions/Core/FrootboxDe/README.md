@@ -24,6 +24,26 @@ Marketplace sind nicht für Frootbox 1, die Anmeldung über frootbox.de kommt sp
    Route zu den übrigen Routen.
 4. Prüfen: `GET /.well-known/frootbox/status` antwortet mit 401 und
    `application/problem+json`, nicht mit der 404-Seite der Website.
+5. Prüfen, dass der Header `Authorization` bei PHP ankommt:
+
+   ```sh
+   curl -i -H 'Authorization: Bearer test' https://www.example.de/.well-known/frootbox/status
+   ```
+
+   Richtig ist 401 mit `problems/unauthorized` (der Token ist falsch, aber er kam
+   an). Steht dort `problems/no-authorization-header`, verwirft der Webserver den
+   Header, und frootbox.de kann den Status nie lesen („Die Website lehnt den
+   Zugang ab“). Das passiert vor allem bei PHP als CGI oder FastCGI unter Apache.
+   Dann in die `.htaccess` im Document-Root vor die übrigen Regeln:
+
+   ```apache
+   RewriteEngine on
+   RewriteCond %{HTTP:Authorization} .+
+   RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+   ```
+
+   Oder, wenn der Hoster es erlaubt, `CGIPassAuth On`. Die `.htaccess` gehört zur
+   Website und kommt mit einem Update des Kerns nicht mit.
 
 Die App „frootbox.de“ erscheint in der Seitenleiste, nur für SuperAdmins.
 
