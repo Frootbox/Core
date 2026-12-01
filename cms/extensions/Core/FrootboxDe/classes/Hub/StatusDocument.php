@@ -108,14 +108,30 @@ class StatusDocument
     }
 
     /**
+     * Hosters may disable disk_free_space() or disk_total_space() via
+     * disable_functions, then the function does not exist at all.
+     *
      * @return array{free: int|null, total: int|null}
      */
     private function storage(): array
     {
-        $free = @disk_free_space(FILES_DIR);
-        $total = @disk_total_space(FILES_DIR);
+        return ['free' => $this->space('disk_free_space'), 'total' => $this->space('disk_total_space')];
+    }
 
-        return ['free' => $free === false ? null : (int) $free, 'total' => $total === false ? null : (int) $total];
+    private function space(string $function): ?int
+    {
+        if (!function_exists($function)) {
+            return null;
+        }
+
+        try {
+            $value = @$function(FILES_DIR);
+        }
+        catch (\Throwable) {
+            return null;
+        }
+
+        return $value === false ? null : (int) $value;
     }
 
     /**
