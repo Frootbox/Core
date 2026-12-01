@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Frootbox\Ext\Core\FrootboxDe\Hub;
 
+require_once __DIR__ . '/Sodium.php';
+Sodium::load();
+
 /**
  * Compact JWS with EdDSA (Ed25519) and nothing else (frootbox.de 0040).
  * The hub signs ID and logout tokens only this way, and Frootbox 1 loads

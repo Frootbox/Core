@@ -1,0 +1,2 @@
+paragonie/sodium_compat v2.6.0 (ISC, see LICENSE), unchanged, without docs and the
+namespaced API. Loaded by Hub\Sodium only when PHP lacks the extension sodium.

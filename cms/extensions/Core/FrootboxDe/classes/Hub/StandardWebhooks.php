@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Frootbox\Ext\Core\FrootboxDe\Hub;
 
+require_once __DIR__ . '/Sodium.php';
+Sodium::load();
+
 /**
  * Signatures after Standard Webhooks in the asymmetric form "v1a"
  * (Ed25519), as frootbox.de Connect v1 uses them. Keys are written

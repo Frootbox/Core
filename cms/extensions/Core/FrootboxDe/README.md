@@ -9,7 +9,9 @@ Pakete und Marketplace sind nicht für Frootbox 1.
 
 ## Voraussetzungen
 
-- PHP ab 8.2 mit `sodium` und `curl`
+- PHP ab 8.2. Ohne die Erweiterung `sodium` signiert die Extension mit
+  `paragonie/sodium_compat` (ISC) aus `lib/sodium_compat/`, in reinem PHP und
+  langsamer. Ohne `curl` gehen die Anfragen über `allow_url_fopen` mit `openssl`.
 - PHP darf Anfragen nach außen schicken (zu `hub.frootbox.de`)
 - Der Ordner mit `localconfig.php` ist für PHP beschreibbar
 
