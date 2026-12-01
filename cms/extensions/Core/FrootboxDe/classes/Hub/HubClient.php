@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Frootbox\Ext\Core\FrootboxDe\Hub;
 
 /**
- * Talks to frootbox.de over HTTPS with cURL: no redirects, 15 seconds,
- * every request signed with the key of the website.
+ * Talks to frootbox.de over HTTPS: no redirects, 15 seconds, every request
+ * signed with the key of the website. With cURL, else over the stream
+ * wrapper of PHP (allow_url_fopen), as some hosters leave out cURL.
  */
 class HubClient
 {
@@ -92,6 +93,28 @@ class HubClient
     }
 
     /**
+     * Whether PHP can reach the hub at all: cURL, or the stream wrapper for
+     * https (allow_url_fopen and openssl).
+     */
+    public static function canRequest(): bool
+    {
+        return function_exists('curl_init') || self::canStream();
+    }
+
+    /**
+     * cURL if PHP has it, else the stream wrapper.
+     */
+    protected function useCurl(): bool
+    {
+        return function_exists('curl_init');
+    }
+
+    private static function canStream(): bool
+    {
+        return filter_var(ini_get('allow_url_fopen'), FILTER_VALIDATE_BOOL) && in_array('https', stream_get_wrappers(), true);
+    }
+
+    /**
      * @param array<string, string> $headers
      *
      * @return array<mixed>
@@ -104,26 +127,9 @@ class HubClient
             $lines[] = $name . ': ' . $value;
         }
 
-        $curl = curl_init($url);
-        curl_setopt_array($curl, [
-            CURLOPT_CUSTOMREQUEST => $method,
-            CURLOPT_HTTPHEADER => $lines,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_TIMEOUT => 15,
-            CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
-            CURLOPT_USERAGENT => 'Frootbox 1 (frootbox.de Connect v1)',
-        ]);
-
-        if ($body !== null) {
-            curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
-        }
-
-        $content = curl_exec($curl);
-        $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-        $error = curl_error($curl);
-        curl_close($curl);
+        [$content, $status, $error] = $this->useCurl()
+            ? $this->viaCurl($method, $url, $lines, $body)
+            : $this->viaStream($method, $url, $lines, $body);
 
         if (!is_string($content)) {
             throw HubException::unreachable($url, $error !== '' ? $error : 'keine Antwort');
@@ -149,5 +155,98 @@ class HubClient
         }
 
         return $data;
+    }
+
+    /**
+     * @param list<string> $lines
+     *
+     * @return array{0: string|false, 1: int, 2: string}
+     */
+    private function viaCurl(string $method, string $url, array $lines, ?string $body): array
+    {
+        $curl = curl_init($url);
+        curl_setopt_array($curl, [
+            CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_HTTPHEADER => $lines,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
+            CURLOPT_USERAGENT => 'Frootbox 1 (frootbox.de Connect v1)',
+        ]);
+
+        if ($body !== null) {
+            curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
+        }
+
+        $content = curl_exec($curl);
+        $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+        $error = curl_error($curl);
+        curl_close($curl);
+
+        return [is_string($content) ? $content : false, $status, $error];
+    }
+
+    /**
+     * The same request over the stream wrapper: certificates checked, no
+     * redirects, the body of an error answer read as well.
+     *
+     * @param list<string> $lines
+     *
+     * @return array{0: string|false, 1: int, 2: string}
+     */
+    private function viaStream(string $method, string $url, array $lines, ?string $body): array
+    {
+        if (!self::canStream()) {
+            return [false, 0, 'PHP braucht die Erweiterung curl oder allow_url_fopen mit openssl'];
+        }
+
+        $lines[] = 'User-Agent: Frootbox 1 (frootbox.de Connect v1)';
+        $lines[] = 'Connection: close';
+
+        $context = stream_context_create([
+            'http' => [
+                'method' => $method,
+                'header' => implode("\r\n", $lines),
+                'content' => $body ?? '',
+                'timeout' => 15,
+                'follow_location' => 0,
+                'max_redirects' => 1,
+                'ignore_errors' => true,
+                'protocol_version' => 1.1,
+            ],
+            'ssl' => [
+                'verify_peer' => true,
+                'verify_peer_name' => true,
+            ],
+        ]);
+
+        $error = '';
+        set_error_handler(static function (int $level, string $message) use (&$error): bool {
+            $error = preg_replace('/^file_get_contents\([^)]*\): /', '', $message) ?? $message;
+
+            return true;
+        });
+
+        try {
+            $http_response_header = null;
+            $content = file_get_contents($url, false, $context);
+            $response = function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : $http_response_header;
+        } finally {
+            restore_error_handler();
+        }
+
+        $status = 0;
+
+        if (is_array($response) && preg_match('#^HTTP/\S+\s+(\d{3})#', (string) ($response[0] ?? ''), $match) === 1) {
+            $status = (int) $match[1];
+        }
+
+        if ($status === 0) {
+            return [false, 0, $error];
+        }
+
+        return [is_string($content) ? $content : false, $status, $error];
     }
 }

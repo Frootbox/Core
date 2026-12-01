@@ -72,8 +72,18 @@ class Hub
      */
     public function check(): array
     {
-        if (!function_exists('sodium_crypto_sign_detached') || !function_exists('curl_init')) {
-            throw new HubException('PHP braucht die Erweiterungen sodium und curl.');
+        $missing = [];
+
+        if (!function_exists('sodium_crypto_sign_detached')) {
+            $missing[] = 'die Erweiterung sodium';
+        }
+
+        if (!HubClient::canRequest()) {
+            $missing[] = 'die Erweiterung curl oder allow_url_fopen mit openssl';
+        }
+
+        if ($missing !== []) {
+            throw new HubException('PHP braucht ' . implode(' und ', $missing) . '.');
         }
 
         $site = $this->siteUrl() ?? throw new HubException('Die Adresse der Website ist unbekannt.');
