@@ -99,6 +99,14 @@ final class StandardWebhooks
         return sodium_crypto_sign_verify_detached($raw, $content, $public);
     }
 
+    /**
+     * The 64 bytes sodium signs with, e.g. for a JWS.
+     */
+    public static function secretKeyBytes(string $secretKey): string
+    {
+        return sodium_crypto_sign_secretkey(self::keyPairOf($secretKey));
+    }
+
     private static function keyPairOf(string $secretKey): string
     {
         $seed = str_starts_with($secretKey, self::SECRET_KEY_PREFIX) ? base64_decode(substr($secretKey, strlen(self::SECRET_KEY_PREFIX)), true) : false;

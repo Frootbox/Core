@@ -278,14 +278,22 @@ class Controller extends \Frootbox\Admin\Controller\AbstractController
      * 
      */
     public function login(
-        \Frootbox\Session $session
+        \Frootbox\Session $session,
+        \Frootbox\Http\Get $get,
     ): Response
     {
         if ($session->isLoggedIn()) {
             return self::redirect('Dashboard');
         }
 
-        return self::getResponse();
+        // Signing in through frootbox.de, while Core/FrootboxDe has it on
+        $hubLogin = class_exists(\Frootbox\Ext\Core\FrootboxDe\Hub\LoginPage::class)
+            ? \Frootbox\Ext\Core\FrootboxDe\Hub\LoginPage::button($get->get('redirect'))
+            : null;
+
+        return self::getResponse('html', 200, [
+            'hubLogin' => $hubLogin,
+        ]);
     }
 
     /**

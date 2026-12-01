@@ -64,6 +64,11 @@ class Session {
             session_start();
         }
 
+        // A sign-in may end at a fixed time, e.g. one through frootbox.de.
+        if (!empty($_SESSION['user']['expiresAt']) && (int) $_SESSION['user']['expiresAt'] <= time()) {
+            unset($_SESSION['user']);
+        }
+
         if (!empty($_SESSION['user']['id'])) {
             $this->userId = $_SESSION['user']['id'];
 
@@ -166,8 +171,11 @@ class Session {
         $this->user = $user;
         $this->userId = $user->getId();
         
-        $_SESSION['user']['id'] = $this->userId;
-        $_SESSION['user']['type'] = $user->getType();
+        // A new sign-in starts without the end of an earlier one.
+        $_SESSION['user'] = [
+            'id' => $this->userId,
+            'type' => $user->getType(),
+        ];
 
         return $this;
     }

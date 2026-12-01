@@ -2,7 +2,7 @@
 
 <h2>frootbox.de</h2>
 
-<p>Mit frootbox.de sieht eine Agentur alle ihre Websites an einem Ort: erreichbar, Zertifikat, Backup, Platz und Versionen. Die Website entscheidet, was frootbox.de darf. Gesendet wird erst nach dem Verbinden, und nur die Werte unten.</p>
+<p>Mit frootbox.de sieht eine Agentur alle ihre Websites an einem Ort: erreichbar, Zertifikat, Backup, Platz und Versionen, und meldet sich über frootbox.de an. Die Website entscheidet, was frootbox.de darf. Gesendet wird erst nach dem Verbinden, und nur die Werte unten.</p>
 
 {% if message %}<div class="alert alert-success">{{ message }}</div>{% endif %}
 {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
@@ -52,6 +52,71 @@
                     </div>
                     <button type="submit" class="btn btn-primary">Speichern</button>
                 </form>
+            </div>
+        </div>
+
+        <div class="card mt-3">
+            <div class="card-body">
+                <h3>Anmeldung über frootbox.de</h3>
+                <p>Wer auf frootbox.de Zugang zu dieser Website hat, meldet sich mit einem Klick an, und wer ihn dort verliert, verliert ihn auch hier. Die Rolle kommt von frootbox.de, höchstens die gewählte. Sitzungen darüber enden nach 12 Stunden. E-Mail und Passwort bleiben immer möglich.</p>
+                <p class="text-muted"><small>Solange frootbox.de in der Testphase ist, gilt das nur für eigene Websites, nicht für Websites von Kunden.</small></p>
+                {% if linked is null %}
+                    <div class="alert alert-warning">Bitte zuerst die Extension Core/FrootboxDe unter „Erweiterungen“ aktualisieren (Migration auf 0.2.0).</div>
+                {% else %}
+                    <form action="{{ app.getUri('login') }}" method="post">
+                        <input type="hidden" name="token" value="{{ token }}">
+                        <div class="form-group form-check">
+                            <input type="checkbox" class="form-check-input" id="frootboxDeLogin" name="login" value="1" {% if details.login %}checked{% endif %}>
+                            <label class="form-check-label" for="frootboxDeLogin">Anmeldung über frootbox.de</label>
+                        </div>
+                        <div class="form-group">
+                            <label for="frootboxDeMaxRole">Höchste Rolle über frootbox.de</label>
+                            <select class="form-control" id="frootboxDeMaxRole" name="maxRole">
+                                {% for key, title in roles %}
+                                    <option value="{{ key }}" {% if details.loginMaxRole == key %}selected{% endif %}>{{ title }}</option>
+                                {% endfor %}
+                            </select>
+                            <small class="form-text text-muted">SuperAdmin nur, wenn Du es wirklich willst: Wer Dein Konto auf frootbox.de übernimmt, ist dann SuperAdmin dieser Website.</small>
+                        </div>
+                        <button type="submit" class="btn btn-primary">Speichern</button>
+                    </form>
+
+                    {% if details.login %}
+                        <hr>
+                        {% if own %}
+                            <p>Dein Konto ist mit frootbox.de verknüpft{% if not own.managed %} und behält seine Rolle hier{% endif %}.</p>
+                            <form action="{{ app.getUri('unlink') }}" method="post">
+                                <input type="hidden" name="token" value="{{ token }}">
+                                <button type="submit" class="btn btn-outline-danger btn-sm">Verknüpfung lösen</button>
+                            </form>
+                        {% else %}
+                            <p>Dein Konto ist noch nicht verknüpft. Danach kennt die Website Dich, und Du gibst anderen den Zugang auf frootbox.de.</p>
+                            <form action="{{ app.getUri('link') }}" method="post">
+                                <input type="hidden" name="token" value="{{ token }}">
+                                <button type="submit" class="btn btn-primary btn-sm">Mit frootbox.de verknüpfen</button>
+                            </form>
+                        {% endif %}
+                    {% endif %}
+
+                    {% if linked %}
+                        <h4 class="mt-4">Verknüpfte Konten</h4>
+                        <table class="table table-sm">
+                            <thead>
+                                <tr><th>Konto</th><th>Typ</th><th>Art</th><th>Zuletzt über frootbox.de</th></tr>
+                            </thead>
+                            <tbody>
+                                {% for account in linked %}
+                                    <tr>
+                                        <td>{{ account.email ?: 'gelöscht' }}</td>
+                                        <td>{{ account.type }}</td>
+                                        <td>{% if account.managed %}verwaltet über frootbox.de{% else %}selbst verknüpft{% endif %}{% if account.blocked %} <span class="badge badge-danger">gesperrt</span>{% endif %}</td>
+                                        <td>{{ account.lastUsed ? account.lastUsed | date('d.m.Y H:i') ~ ' Uhr' : 'noch nie' }}</td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    {% endif %}
+                {% endif %}
             </div>
         </div>
 

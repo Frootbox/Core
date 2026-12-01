@@ -51,6 +51,16 @@
 
 	<h2>Anmeldung</h2>
 
+	{% if hubLogin.error is defined and hubLogin.error %}
+		<div class="alert alert-danger">{{ hubLogin.error }}</div>
+	{% endif %}
+
+	{% if hubLogin.url is defined and hubLogin.url %}
+		<p class="mt-4">
+			<a href="{{ hubLogin.url }}" class="btn btn-primary btn-block">{{ hubLogin.title }}</a>
+		</p>
+		<p class="text-center text-muted"><small>oder mit E-Mail und Passwort</small></p>
+	{% endif %}
 
 		<div>
 

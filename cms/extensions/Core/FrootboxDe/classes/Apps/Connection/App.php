@@ -5,13 +5,17 @@ declare(strict_types=1);
 namespace Frootbox\Ext\Core\FrootboxDe\Apps\Connection;
 
 use Frootbox\Admin\Controller\Response;
+use Frootbox\Ext\Core\FrootboxDe\Hub\AccessException;
+use Frootbox\Ext\Core\FrootboxDe\Hub\Accounts;
 use Frootbox\Ext\Core\FrootboxDe\Hub\Hub;
+use Frootbox\Ext\Core\FrootboxDe\Hub\HubLogin;
 use Frootbox\Ext\Core\FrootboxDe\Hub\HubException;
 use Frootbox\Ext\Core\FrootboxDe\Hub\StatusDocument;
 
 /**
- * Backend screen "frootbox.de": connect, turn the status on or off,
- * disconnect, and show exactly what frootbox.de reads. Only for
+ * Backend screen "frootbox.de": connect, turn the status and signing in
+ * through frootbox.de on or off, link the own account, disconnect, and
+ * show exactly what frootbox.de reads. Only for
  * SuperAdmins. Plain forms with POST and a token in the session; each
  * action goes back to the screen with a message.
  */
@@ -27,13 +31,30 @@ class App extends \Frootbox\Admin\Persistence\AbstractApp
         \Frootbox\Session $session,
         Hub $hub,
         StatusDocument $document,
+        Accounts $accounts,
     ): Response {
         $allowed = $this->allowed($session);
         $details = $allowed ? $hub->details() : null;
+        $linked = [];
+        $own = null;
+
+        if ($allowed) {
+            try {
+                $linked = $accounts->list();
+                $own = $accounts->findForUser((int) $session->getUserId());
+            }
+            catch (\Throwable) {
+                // Before the migration to 0.2.0 there is no table yet.
+                $linked = null;
+            }
+        }
 
         return self::getResponse('html', 200, [
             'allowed' => $allowed,
             'details' => $details,
+            'linked' => $linked,
+            'own' => $own,
+            'roles' => ['editor' => 'Redakteur', 'admin' => 'Admin', 'superuser' => 'SuperAdmin'],
             'document' => $allowed ? json_encode($document->build(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null,
             'token' => $this->token(),
             'returned' => [
@@ -90,6 +111,68 @@ class App extends \Frootbox\Admin\Persistence\AbstractApp
         $this->back($warning !== null ? ['error' => $warning] : ['message' => $status ? 'frootbox.de darf den Status lesen.' : 'frootbox.de liest den Status nicht mehr.']);
     }
 
+    /**
+     * Turns signing in through frootbox.de on or off. On goes once through
+     * the sign-in at frootbox.de and links the own account, unless it is
+     * linked already.
+     */
+    public function loginAction(\Frootbox\Http\Post $post, \Frootbox\Session $session, Hub $hub, HubLogin $login, Accounts $accounts): never
+    {
+        $this->guard($post, $session);
+        $on = !empty($post->get('login'));
+        $maxRole = (string) ($post->get('maxRole') ?: HubLogin::DEFAULT_MAX_ROLE);
+
+        try {
+            $warning = $hub->switchLogin($on, $maxRole);
+
+            if ($on && $accounts->findForUser((int) $session->getUserId()) === null) {
+                $this->away($login->start($this->here(), (int) $session->getUserId()));
+            }
+        }
+        catch (HubException | AccessException $exception) {
+            $this->back(['error' => $exception->getMessage()]);
+        }
+        catch (\PDOException) {
+            $this->back(['error' => 'Bitte zuerst die Extension Core/FrootboxDe unter „Erweiterungen“ aktualisieren (Migration auf 0.2.0).']);
+        }
+
+        $this->back($warning !== null ? ['error' => $warning] : ['message' => $on ? 'Die Anmeldung über frootbox.de ist an.' : 'Die Anmeldung über frootbox.de ist aus, alle Sitzungen darüber sind beendet.']);
+    }
+
+    /**
+     * Links the own account with the person on frootbox.de.
+     */
+    public function linkAction(\Frootbox\Http\Post $post, \Frootbox\Session $session, HubLogin $login): never
+    {
+        $this->guard($post, $session);
+
+        try {
+            $target = $login->start($this->here(), (int) $session->getUserId());
+        }
+        catch (HubException | AccessException $exception) {
+            $this->back(['error' => $exception->getMessage()]);
+        }
+
+        $this->away($target);
+    }
+
+    /**
+     * Ends the link of the own account; its sessions through frootbox.de
+     * end with it.
+     */
+    public function unlinkAction(\Frootbox\Http\Post $post, \Frootbox\Session $session, Accounts $accounts, \Frootbox\Ext\Core\FrootboxDe\Hub\Sessions $sessions): never
+    {
+        $this->guard($post, $session);
+        $own = $accounts->findForUser((int) $session->getUserId());
+
+        if ($own !== null) {
+            $accounts->forget((int) $own['id']);
+            $sessions->endBySubject((string) $own['subject']);
+        }
+
+        $this->back(['message' => 'Die Verknüpfung mit frootbox.de ist gelöst.']);
+    }
+
     public function disconnectAction(\Frootbox\Http\Post $post, \Frootbox\Session $session, Hub $hub): never
     {
         $this->guard($post, $session);
@@ -131,6 +214,12 @@ class App extends \Frootbox\Admin\Persistence\AbstractApp
         }
     }
 
+    private function away(string $target): never
+    {
+        header('Location: ' . $target, true, 303);
+        exit;
+    }
+
     /**
      * @param array<string, string> $query
      */
@@ -138,6 +227,16 @@ class App extends \Frootbox\Admin\Persistence\AbstractApp
     {
         header('Location: ' . $this->getUri('index', $query), true, 303);
         exit;
+    }
+
+    /**
+     * This screen as a path, the way back after linking.
+     */
+    private function here(): string
+    {
+        $uri = $this->absolute($this->getUri('index'));
+
+        return str_starts_with($uri, SERVER_PATH_PROTOCOL) ? SERVER_PATH . substr($uri, strlen(SERVER_PATH_PROTOCOL)) : $uri;
     }
 
     private function absolute(string $uri): string

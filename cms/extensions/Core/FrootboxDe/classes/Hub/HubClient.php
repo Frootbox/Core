@@ -70,6 +70,28 @@ class HubClient
     }
 
     /**
+     * Any JSON document of the hub, e.g. discovery or keys.
+     *
+     * @return array<mixed>
+     */
+    public function json(string $url): array
+    {
+        return $this->request('GET', $url);
+    }
+
+    /**
+     * A form posted to the hub, e.g. to the token endpoint.
+     *
+     * @param array<string, string> $fields
+     *
+     * @return array<mixed>
+     */
+    public function form(string $url, array $fields): array
+    {
+        return $this->request('POST', $url, ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query($fields, '', '&', PHP_QUERY_RFC3986));
+    }
+
+    /**
      * @param array<string, string> $headers
      *
      * @return array<mixed>
@@ -110,7 +132,14 @@ class HubClient
         $data = $content === '' ? [] : json_decode($content, true);
 
         if ($status >= 400) {
-            $detail = is_array($data) && is_string($data['detail'] ?? null) ? $data['detail'] : (is_array($data) && is_string($data['title'] ?? null) ? $data['title'] : 'ohne Begründung');
+            $detail = 'ohne Begründung';
+
+            foreach (['detail', 'title', 'error_description', 'error'] as $field) {
+                if (is_array($data) && is_string($data[$field] ?? null)) {
+                    $detail = $data[$field];
+                    break;
+                }
+            }
 
             throw HubException::refused($status, $detail);
         }

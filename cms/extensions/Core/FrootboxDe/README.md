@@ -4,8 +4,8 @@ Verbindet eine Website mit Frootbox 1 mit frootbox.de (`https://hub.frootbox.de`
 Eine Agentur sieht dort alle ihre Websites an einem Ort: erreichbar, Zertifikat,
 Backup, Platz und Versionen. Die Extension spricht dasselbe Protokoll
 „frootbox.de Connect v1“ wie Frootbox 2 (`documentation/concepts/hub.md` im Repo
-von Frootbox 2). Von den drei Schaltern gibt es hier nur „Status“; Pakete und
-Marketplace sind nicht für Frootbox 1, die Anmeldung über frootbox.de kommt später.
+von Frootbox 2). Von den drei Schaltern gibt es hier „Status“ und „Anmeldung“;
+Pakete und Marketplace sind nicht für Frootbox 1.
 
 ## Voraussetzungen
 
@@ -18,7 +18,8 @@ Marketplace sind nicht für Frootbox 1, die Anmeldung über frootbox.de kommt sp
 1. Den Kern vollständig hochladen, `index.php` und `cms/` immer zusammen. Eine neue
    `index.php` ohne die passenden Klassen in `cms/classes/` legt die ganze Website
    lahm.
-2. Unter „Erweiterungen“ `Core/FrootboxDe` installieren.
+2. Unter „Erweiterungen“ `Core/FrootboxDe` installieren, bei einem Update auf
+   0.2.0 aktualisieren (legt die Tabelle `frootboxde_identities` an).
 3. Danach neu laden: das Sync-Symbol (zwei kreisende Pfeile) oben neben der
    Überschrift, es meldet „Konfiguration wurde neu geladen.“ Erst damit kommt die
    Route zu den übrigen Routen.
@@ -79,9 +80,36 @@ Alle unter `/.well-known/frootbox/`, sie laufen am globalen Passwort-Schutz vorb
 | `POST disconnect` | frootbox.de trennt |
 | `POST keys` | frootbox.de tauscht seine Schlüssel |
 | `GET status` | Statusdokument, nur mit dem Bearer-Token der Verbindung |
+| `POST access` | frootbox.de gibt, ändert oder entzieht einen Zugang |
+| `GET login` | Anmeldung beginnen, mit `iss` auch „Öffnen“ aus frootbox.de |
+| `GET login/callback` | Rückweg der Anmeldung |
+| `POST logout` | frootbox.de meldet ab (Back-Channel Logout) |
 
-`verify`, `disconnect` und `keys` sind nach Standard Webhooks (`v1a`, Ed25519)
-signiert, höchstens fünf Minuten alt, und jede Nachricht zählt einmal.
+`verify`, `disconnect`, `keys` und `access` sind nach Standard Webhooks (`v1a`,
+Ed25519) signiert, höchstens fünf Minuten alt, und jede Nachricht zählt einmal.
+
+## Anmeldung über frootbox.de
+
+In der App unter **Anmeldung über frootbox.de** einschalten und die höchste
+Rolle wählen (Standard Admin). Beim ersten Einschalten geht es einmal zu
+frootbox.de, und das eigene Konto wird verknüpft; es behält seine Rolle. Ab dann:
+
+- Die Anmeldeseite des Backends zeigt **Mit frootbox.de anmelden**, und
+  **Öffnen** in frootbox.de meldet direkt an. E-Mail und Passwort bleiben.
+- Die Rolle kommt aus dem Zugang auf frootbox.de, höchstens die gewählte:
+  `editor` wird Redakteur, `admin` Admin, `superuser` SuperAdmin.
+- Wer auf frootbox.de Zugang bekommt, hat sofort ein Konto. Ein Konto mit
+  derselben E-Mail wird verknüpft, Konten für Besucher nie. Das geht im Namen
+  der Person, die auf frootbox.de handelt, und nur, wenn deren Konto hier
+  Admin oder SuperAdmin ist und mindestens so hoch steht.
+- Entzieht frootbox.de den Zugang, wird ein darüber verwaltetes Konto gesperrt:
+  Sitzungen enden, das Passwort ist weg. Ein selbst verknüpftes Konto verliert
+  nur die Verknüpfung.
+- Sitzungen über frootbox.de enden nach 12 Stunden, beim Abmelden auf
+  frootbox.de sofort, ebenso beim Abschalten der Anmeldung und beim Trennen.
+
+Signaturen prüft die Extension mit `sodium` (nur `EdDSA`), ohne weitere
+Bibliothek.
 
 ## Was frootbox.de sieht
 

@@ -7,9 +7,9 @@ namespace Frootbox\Ext\Core\FrootboxDe\Hub;
 /**
  * The connection of this website to frootbox.de ("frootbox.de Connect v1",
  * documentation/concepts/hub.md in the repository of Frootbox 2). Frootbox 1
- * speaks the same protocol as Frootbox 2; only the switch "status" exists,
- * packages and the marketplace are not for Frootbox 1, the sign-in comes
- * later.
+ * speaks the same protocol as Frootbox 2; the switches are "status" and
+ * "login" (frootbox.de 0040), packages and the marketplace are not for
+ * Frootbox 1.
  */
 class Hub
 {
@@ -23,6 +23,7 @@ class Hub
         private readonly \Frootbox\Config\Config $config,
         private readonly State $state,
         private readonly HubClient $client,
+        private readonly Sessions $sessions,
     ) {}
 
     /**
@@ -141,6 +142,8 @@ class Hub
             'status' => $connected && !empty($state['status']),
             'statusUrl' => $connected && !empty($state['status']) ? $this->siteUrl() . self::STATUS_PATH : null,
             'lastPoll' => $connected ? ($state['lastPoll'] ?? null) : null,
+            'login' => $connected && !empty($state['login']),
+            'loginMaxRole' => is_string($state['loginMaxRole'] ?? null) ? $state['loginMaxRole'] : HubLogin::DEFAULT_MAX_ROLE,
             'publicKey' => $state['publicKey'] ?? null,
             'file' => $this->state->file(),
         ];
@@ -252,7 +255,7 @@ class Hub
         if ($status) {
             $site = $this->siteUrl() ?? throw new HubException('Die Adresse der Website ist unbekannt.');
             $token = self::token();
-            $this->client->send($state['secretKey'], $state['hubUrl'], 'PATCH', $path, ['switches' => self::switches(true), 'status' => ['url' => $site . self::STATUS_PATH, 'token' => $token]]);
+            $this->client->send($state['secretKey'], $state['hubUrl'], 'PATCH', $path, ['switches' => self::switches(true, !empty($state['login'])), 'status' => ['url' => $site . self::STATUS_PATH, 'token' => $token]]);
             $this->state->update(static fn (array $state): array => ['status' => true, 'statusTokenHash' => hash('sha256', $token), 'lastPoll' => null] + $state);
 
             return null;
@@ -261,10 +264,54 @@ class Hub
         $this->state->update(static fn (array $state): array => ['status' => false, 'statusTokenHash' => null] + $state);
 
         try {
-            $this->client->send($state['secretKey'], $state['hubUrl'], 'PATCH', $path, ['switches' => self::switches(false), 'status' => null]);
+            $this->client->send($state['secretKey'], $state['hubUrl'], 'PATCH', $path, ['switches' => self::switches(false, !empty($state['login'])), 'status' => null]);
         }
         catch (HubException $exception) {
             return 'Der Status ist aus, frootbox.de wusste davon aber nichts: ' . $exception->getMessage();
+        }
+
+        return null;
+    }
+
+    /**
+     * Turns signing in through the hub on or off (frootbox.de 0040). On
+     * tells the hub the addresses and the highest role; off ends every
+     * session through the hub at once, even if the hub cannot be told.
+     * Links stay, so turning on again makes nobody new.
+     */
+    public function switchLogin(bool $login, string $maxRole = HubLogin::DEFAULT_MAX_ROLE): ?string
+    {
+        $state = $this->current();
+
+        if (!self::connected($state)) {
+            throw HubException::notConnected();
+        }
+
+        if (!isset(Accounts::ROLES[$maxRole])) {
+            throw new HubException('Die höchste Rolle ist editor, admin oder superuser.');
+        }
+
+        $path = '/connect/v1/connections/' . rawurlencode((string) $state['connectionId']);
+
+        if ($login) {
+            $site = $this->siteUrl() ?? throw new HubException('Die Adresse der Website ist unbekannt.');
+            $this->client->send($state['secretKey'], $state['hubUrl'], 'PATCH', $path, [
+                'switches' => self::switches(!empty($state['status']), true),
+                'login' => HubLogin::addresses($site) + ['maxRole' => $maxRole],
+            ]);
+            $this->state->update(static fn (array $state): array => ['login' => true, 'loginMaxRole' => $maxRole] + $state);
+
+            return null;
+        }
+
+        $this->state->update(static fn (array $state): array => ['login' => false] + $state);
+        $this->sessions->endAll();
+
+        try {
+            $this->client->send($state['secretKey'], $state['hubUrl'], 'PATCH', $path, ['switches' => self::switches(!empty($state['status']), false)]);
+        }
+        catch (HubException $exception) {
+            return 'Die Anmeldung ist aus, frootbox.de wusste davon aber nichts: ' . $exception->getMessage();
         }
 
         return null;
@@ -279,6 +326,11 @@ class Hub
     public function disconnect(bool $notify = true, bool $forgetKey = false): ?string
     {
         $state = $this->current();
+
+        // Sessions through the hub end with the connection.
+        if ($state !== []) {
+            $this->sessions->endAll();
+        }
 
         if ($forgetKey) {
             $this->state->forget();
@@ -295,6 +347,7 @@ class Hub
                 'status' => false,
                 'statusTokenHash' => null,
                 'lastPoll' => null,
+                'login' => false,
             ] + $state);
         }
 
@@ -364,9 +417,9 @@ class Hub
     /**
      * @return array{status: bool, packages: bool, login: bool}
      */
-    public static function switches(bool $status): array
+    public static function switches(bool $status, bool $login = false): array
     {
-        return ['status' => $status, 'packages' => false, 'login' => false];
+        return ['status' => $status, 'packages' => false, 'login' => $login];
     }
 
     /**

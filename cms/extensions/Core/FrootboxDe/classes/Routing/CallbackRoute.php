@@ -4,16 +4,21 @@ declare(strict_types=1);
 
 namespace Frootbox\Ext\Core\FrootboxDe\Routing;
 
+use Frootbox\Ext\Core\FrootboxDe\Hub\AccessException;
 use Frootbox\Ext\Core\FrootboxDe\Hub\BearerToken;
 use Frootbox\Ext\Core\FrootboxDe\Hub\Hub;
 use Frootbox\Ext\Core\FrootboxDe\Hub\HubException;
+use Frootbox\Ext\Core\FrootboxDe\Hub\HubLogin;
+use Frootbox\Ext\Core\FrootboxDe\Hub\LoginPage;
 use Frootbox\Ext\Core\FrootboxDe\Hub\StandardWebhooks;
 use Frootbox\Ext\Core\FrootboxDe\Hub\StatusDocument;
 
 /**
  * The addresses frootbox.de calls under /.well-known/frootbox/: verify,
- * disconnect and keys, each signed with a key of the hub, and the status
- * with the bearer token of the connection. They run past the site
+ * disconnect, keys and access, each signed with a key of the hub, the
+ * status with the bearer token of the connection, and for signing in
+ * through the hub (frootbox.de 0040) login (start, also from the hub),
+ * login/callback and logout (back-channel). They run past the site
  * password (GlobalPasswordRoute lets them through).
  */
 class CallbackRoute extends \Frootbox\Routing\AbstractRoute
@@ -23,7 +28,7 @@ class CallbackRoute extends \Frootbox\Routing\AbstractRoute
 
     protected function getMatchingRegex(): string
     {
-        return '#^\.well-known/frootbox/(verify|disconnect|keys|status)/?(?:\?.*)?$#D';
+        return '#^\.well-known/frootbox/(verify|disconnect|keys|status|access|logout|login(?:/callback)?)/?(?:\?.*)?$#D';
     }
 
     public function performRouting(\DI\Container $container): void
@@ -32,6 +37,10 @@ class CallbackRoute extends \Frootbox\Routing\AbstractRoute
 
         $hub = $container->get(Hub::class);
         $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+        if ($match[1] === 'login' || $match[1] === 'login/callback') {
+            $this->login($container, $match[1] === 'login/callback');
+        }
 
         try {
             if ($match[1] === 'status') {
@@ -46,7 +55,11 @@ class CallbackRoute extends \Frootbox\Routing\AbstractRoute
                 $this->problem(405, 'method', 'Only POST.');
             }
 
-            $this->callback($hub, $match[1]);
+            if ($match[1] === 'logout') {
+                $this->logout($container->get(HubLogin::class));
+            }
+
+            $this->callback($hub, $match[1], $container);
         }
         catch (HubException $exception) {
             $this->problem(503, 'unavailable', $exception->getMessage());
@@ -75,7 +88,76 @@ class CallbackRoute extends \Frootbox\Routing\AbstractRoute
         $this->json(200, ['data' => $document->build()]);
     }
 
-    private function callback(Hub $hub, string $name): never
+    /**
+     * GET login (with next, or iss from the hub) and GET login/callback.
+     * Errors go to the sign-in page of the backend, or for an account
+     * signed in already (linking) back where it came from.
+     */
+    private function login(\DI\Container $container, bool $callback): never
+    {
+        $session = $container->get(\Frootbox\Session::class);
+        $login = $container->get(HubLogin::class);
+        $next = null;
+
+        try {
+            if (!$callback) {
+                $target = isset($_GET['iss']) ? $login->initiate($_GET['iss']) : $login->start($_GET['next'] ?? null);
+            }
+            else {
+                $state = is_string($_GET['state'] ?? null) ? $_GET['state'] : null;
+                $next = $state !== null ? ($_SESSION['frootboxDe']['signIn'][$state]['next'] ?? null) : null;
+
+                if (isset($_GET['error'])) {
+                    if ($state !== null) {
+                        unset($_SESSION['frootboxDe']['signIn'][$state]);
+                    }
+
+                    throw new AccessException(400, 'denied', is_string($_GET['error_description'] ?? null) ? mb_substr($_GET['error_description'], 0, 300) : 'frootbox.de hat die Anmeldung abgebrochen.');
+                }
+
+                $result = $login->complete($_GET['code'] ?? null, $state, $session);
+                $target = $result['linked'] ? self::withQuery($result['next'], ['message' => 'Dein Konto ist mit frootbox.de verknüpft.']) : $result['next'];
+            }
+        }
+        catch (AccessException | HubException $exception) {
+            if ($session->isLoggedIn() && $next !== null) {
+                $target = self::withQuery(HubLogin::next($next), ['error' => $exception->getMessage()]);
+            }
+            else {
+                LoginPage::fail($exception->getMessage());
+                $target = (defined('SERVER_PATH') ? SERVER_PATH : '/') . 'cms/admin/Session/login';
+            }
+        }
+
+        $this->headers(303);
+        header('Location: ' . $target);
+        exit;
+    }
+
+    /**
+     * POST logout with a logout token (Back-Channel Logout 1.0).
+     */
+    private function logout(HubLogin $login): never
+    {
+        try {
+            $login->logout($_POST['logout_token'] ?? null);
+        }
+        catch (AccessException $exception) {
+            $this->json(400, ['error' => 'invalid_request', 'error_description' => $exception->getMessage()]);
+        }
+
+        $this->json(200, []);
+    }
+
+    /**
+     * @param array<string, string> $query
+     */
+    private static function withQuery(string $url, array $query): string
+    {
+        return $url . (str_contains($url, '?') ? '&' : '?') . http_build_query($query);
+    }
+
+    private function callback(Hub $hub, string $name, \DI\Container $container): never
     {
         $body = (string) file_get_contents('php://input', false, null, 0, self::SIZE + 1);
 
@@ -112,6 +194,21 @@ class CallbackRoute extends \Frootbox\Routing\AbstractRoute
 
         if ($name === 'verify') {
             $this->verify($hub, $state, $data);
+        }
+
+        if ($name === 'access') {
+            $id = $data['connection'] ?? null;
+
+            if (!Hub::connected($state) || !is_string($id) || !hash_equals((string) $state['connectionId'], $id)) {
+                $this->problem(404, 'unknown', 'There is no connection with this id.');
+            }
+
+            try {
+                $this->json(200, $container->get(HubLogin::class)->access($data));
+            }
+            catch (AccessException $exception) {
+                $this->problem($exception->status, $exception->problem, $exception->getMessage());
+            }
         }
 
         if ($name === 'disconnect') {
@@ -169,6 +266,7 @@ class CallbackRoute extends \Frootbox\Routing\AbstractRoute
     {
         $this->json($status, [
             'type' => 'https://frootbox.de/problems/' . $code,
+            'code' => $code,
             'title' => $detail,
             'status' => $status,
             'detail' => $detail,
